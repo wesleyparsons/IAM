@@ -25,9 +25,12 @@
 
 .PARAMETER AccessPackagePrefix
     Alternative to -InputCsv/-InputCsvBlobName: one or more display-name prefixes (e.g.
-    'PROD-', 'FIN-') to select access packages by, instead of reading a curated list.
-    Every access package in the tenant is matched against every prefix (OR'd together).
-    Mutually exclusive with -InputCsv/-InputCsvBlobName.
+    'PROD-,FIN-') to select access packages by, instead of reading a curated list.
+    Comma-separated for more than one. Every access package in the tenant is matched
+    against every prefix (OR'd together). Mutually exclusive with -InputCsv/-InputCsvBlobName.
+    Takes a single comma-delimited string rather than a PowerShell array - Azure
+    Automation's parameter binding for schedules/webhooks doesn't reliably support
+    array-typed runbook parameters.
 
 .PARAMETER OutputCsv
     Path to write the report to as CSV. Defaults to .\AccessPackageReviewReport.csv.
@@ -75,7 +78,7 @@ param(
 
     [string]$InputCsvContainerName = 'access-review-input',
 
-    [string[]]$AccessPackagePrefix,
+    [string]$AccessPackagePrefix,
 
     [string]$OutputCsv = '.\AccessPackageReviewReport.csv',
 
@@ -89,18 +92,22 @@ param(
 
     [string]$StorageContainerName = 'access-review-reports',
 
-    [string]$BlobName,
+    [string]$BlobName
+)
 
-    [string[]]$RequiredModules = @(
-        'Microsoft.Graph.Authentication',
-        'Microsoft.Graph.EntitlementManagement',
-        'Microsoft.Graph.Identity.Governance'
-    ),
+# Not runbook parameters - these are internal config (which modules to import), never
+# meant to be caller-supplied. Keeping them out of param() also avoids exposing
+# array-typed inputs to Azure Automation's parameter binder, which doesn't reliably
+# support array types for schedules/webhooks and can fail the job before it starts.
+$RequiredModules = @(
+    'Microsoft.Graph.Authentication',
+    'Microsoft.Graph.EntitlementManagement',
+    'Microsoft.Graph.Identity.Governance'
+)
 
-    [string[]]$BlobRequiredModules = @(
-        'Az.Accounts',
-        'Az.Storage'
-    )
+$BlobRequiredModules = @(
+    'Az.Accounts',
+    'Az.Storage'
 )
 
 function Ensure-Modules {
@@ -464,7 +471,13 @@ function Get-DecisionRows {
 # --- main ---
 
 $usingCsv = [bool]($InputCsv -or $InputCsvBlobName)
-$usingPrefix = [bool]($AccessPackagePrefix -and $AccessPackagePrefix.Count -gt 0)
+
+$prefixList = if ($AccessPackagePrefix) {
+    $AccessPackagePrefix -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ }
+} else {
+    @()
+}
+$usingPrefix = [bool]($prefixList -and $prefixList.Count -gt 0)
 
 if (-not $usingCsv -and -not $usingPrefix) {
     throw "Specify a package selection method: -InputCsv, -InputCsvBlobName, or -AccessPackagePrefix."
@@ -491,7 +504,7 @@ if ($InputCsvBlobName) {
 $allPackages = Get-AllAccessPackages
 
 $selectedPackages = if ($usingPrefix) {
-    Select-AccessPackagesByPrefix -AllPackages $allPackages -Prefixes $AccessPackagePrefix
+    Select-AccessPackagesByPrefix -AllPackages $allPackages -Prefixes $prefixList
 } else {
     Select-AccessPackagesFromCsv -AllPackages $allPackages -Path $InputCsv
 }
