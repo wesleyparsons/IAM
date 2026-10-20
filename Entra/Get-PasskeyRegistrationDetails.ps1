@@ -133,3 +133,33 @@ $summary += [pscustomobject]@{ Category = 'NotInReport'; Users = ($report | Wher
 Write-Host "`nIn-scope users: $total" -ForegroundColor Green
 $summary | Format-Table -AutoSize
 $summary | Export-Csv (Join-Path $OutputFolder "Passkey-Summary-$stamp.csv") -NoTypeInformation -Encoding UTF8
+
+# --- 6. Per-department views ------------------------------------------------------------------------
+function Get-DepartmentView {
+    param([object[]]$Rows, [string]$Flag, [string]$Label)
+    $Rows |
+        Group-Object { if ([string]::IsNullOrWhiteSpace($_.Department)) { '(No department)' } else { $_.Department.Trim() } } |
+        ForEach-Object {
+            $deptTotal = $_.Count
+            $n = @($_.Group | Where-Object $Flag).Count
+            [pscustomobject]@{
+                Department       = $_.Name
+                TotalUsers       = $deptTotal
+                $Label           = $n
+                NotRegistered    = $deptTotal - $n
+                PercentRegistered = [math]::Round(($n / $deptTotal) * 100, 1)
+            }
+        } |
+        Sort-Object Department
+}
+
+$deptPhishResistant = Get-DepartmentView -Rows $report -Flag 'AnyPhishResistant'    -Label 'PhishResistantUsers'
+$deptAuthenticator  = Get-DepartmentView -Rows $report -Flag 'AuthenticatorPasskey' -Label 'AuthenticatorPasskeyUsers'
+
+Write-Host "`nBy department - any phishing-resistant method" -ForegroundColor Green
+$deptPhishResistant | Format-Table -AutoSize
+Write-Host "By department - Microsoft Authenticator passkey" -ForegroundColor Green
+$deptAuthenticator | Format-Table -AutoSize
+
+$deptPhishResistant | Export-Csv (Join-Path $OutputFolder "Passkey-Dept-PhishResistant-$stamp.csv") -NoTypeInformation -Encoding UTF8
+$deptAuthenticator  | Export-Csv (Join-Path $OutputFolder "Passkey-Dept-Authenticator-$stamp.csv")  -NoTypeInformation -Encoding UTF8
