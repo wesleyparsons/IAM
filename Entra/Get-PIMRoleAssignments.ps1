@@ -101,3 +101,94 @@ Get-MgRoleManagementDirectoryRoleDefinition -All | ForEach-Object {
 # --- Collect Assignments --- 
 $report = [System.Collections.Generic.List[PSCustomObject]]::new()
 $skipped = 0
+function Add-AssignmentToReport {
+    param(
+        [string]$AssignmentType,
+        [object]$Assignment
+    )
+    $roleName = $roleDefinitions[$Assignment.RoleDefintionId] ?? $Assignment.RoleDefintionId
+    $principal = Resolve-Principal -PrincipalId $Assignment.$PrincipalId
+    if (Test-ShouldExclude -PrincipalType $principal.Type -AppOwnerOrganizationId $principal.AppOwnerOrganizationId) {
+        $script:skipped++
+        return
+    }
+    $isPermanent    = ($AssignmentType -eq 'Active' -and $null -eq $Assignment.EndDateTime)
+    $endDateTime    = if ($Assignment.EndDateTime) { $Assignment.EndDateTime } else { 'No expiry ' }
+    $permanentFlag  = if ($isPermanent) { 'PERMANENT' } else { '' }
+    # Friendly display name - append type suffix for non users
+    $principalDisplay = switch ($principal.Type) {
+        'ServicePrincipal'  { "$($principal.Name) [SP]" }
+        'Group'             { "$($principal.Name) [Group]" }
+        default             { $principal.Name }
+    }
+    $script:report.Add([PSCustomObject]@{
+        AssignmentType      = $AssignmentType
+        PermanentFlag       = $permanentFlag
+        RoleName            = $roleName
+        Principal           = $principalDisplay
+        PrincipalType       = $principal.Type
+        PrincipalId         = $Assignment.PrincipalId
+        Scope               = $Assignment.DirectoryScopeId
+        StartDateTime       = $Assignment.StartDateTime
+        EndDateTime         = $endDateTime
+        MemberType          = $Assignment.MemberType
+    })
+}
+
+# 1. Eligible Assignments
+Write-Host "Fetching eligible role assignments..." -ForegroundColor Cyan
+Get-MgRoleManagementDirectoryRoleEligibilityScheduleInstance -All | 
+    ForEach-Object { Add-AssignmentToReport -AssignmentType 'Eligible' -Assignment $_ }
+
+# 2. Active assignments
+Write-Host "Fetching active role assignments..." -ForegroundColor Cyan
+Get-MgRoleManagementDirectoryRoleAssignmentScheduleInstance -All | 
+    ForEach-Object { Add-AssignmentToReport -AssignmentType 'Active' -Assignment $_ }
+
+# --- Console output --- 
+$permanent  = $report | Where-Object { $_.PermanentFlag -ne '' }
+$eligible   = $report | Where-Object { $_.AssignmentType -eq 'Eligible' }
+$active     = $report | Where-Object { $_.AssignmentType -eq 'Active' -and $_.PermanentFlag -eq '' }
+
+# Build a filter summary line for the header 
+$filterSummary = if ($ExcludeServicePrincipals) {
+    'Filters: All service principals excluded'
+} elseif ($ExcludeMicrosoftFirstParty) {
+    'Filters: Microsoft first-party service principals excluded'
+} else {
+    'Filters: None'
+}
+
+Write-Host "`n==============================================" -ForegroundColor DarkGray
+Write-Host " PIM Role Assignment Audit" -ForegroundColor White
+Write-Host " $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')" -ForegroundColor DarkGray
+Write-Host " $filterSummary" -ForegroundColor DarkGray
+Write-Host "==============================================" -ForegroundColor DarkGray
+Write-Host " Total assignments      :$($report.Count)"
+Write-Host " Eligible               : $($eligible.Count)"
+Write-Host " Active (time-bound)    : $($active.Count)"
+Write-Host " Permanent active       : $($permanent.Count)" -ForegroundColor $(if ($permanent.Count -gt 0) { 'Yellow' } else { 'Green' })
+if ($skipped -gt 0) {
+    Write-Host " Excluded (filtered): $skipped" -ForegroundColor DarkGray
+}
+
+Write-Host "==============================================`n" -ForegroundColor DarkGray
+if ($permanent.Count -gt 0) {
+    Write-Host "--- Permanently Active Assignments (Action Required) ---" -ForegroundColor Yellow
+    $permanent | Sort-Object RoleName, Principal |
+        Format-Table -AutoSize -Property PermanentFlag, RoleName, Principal, PrincipalType, Scope, StartDateTime
+}
+
+Write-Host "--- Eligible Assignments ---" -ForegroundColor Cyan
+$eligible | Sort-Object RoleName, Principal | 
+    Format-Table -AutoSize -Property RoleName, Principal, PrincipalType, Scope, StartDateTime, EndDateTime, MemberType
+
+Write-Host "--- Active (Time-Bound) Assignments ---" -ForegroundColor Cyan
+$active | Sort-Object RoleName, Principal | 
+    Format-Table -AutoSize -Property RoleName, Principal, PrincipalType, Scope, StartDateTime, EndDateTime, MemberType
+
+# --- CSV Export ---
+$timestamp = Get-Date -Format 'yyyMMdd_HHmmss'
+$exportPath = ".\PIM_Audit_$timestamp.csv"
+$report | Sort-Object AssignmentType, RoleName, Principal | Export-Csv -Path $exportPath -IncludeTypeInformation -Encoding utf8
+Write-Host "`nAudit complete. Report exported to: $exportPath" -ForegroundColor Green
