@@ -7,6 +7,11 @@
 .DESCRIPTION
     Connects to Microsoft Graph and retrieves all PIM role assignments, highlighting permanently active assignments that should be reviewed.
 
+    Assignments are reported in three categories:
+        - Eligible  : the principal can activate the role through PIM
+        - Active    : the role is directly assigned (permanent or time-bound)
+        - Activated : the principal currently holds the role because they activated an eligible assignment
+
 .PARAMETER ExcludeServicePrincipals
     Excludes all service principals from the report.
 
@@ -163,15 +168,22 @@ Write-Host 'Fetching eligible role assignments...' -ForegroundColor Cyan
 Get-MgRoleManagementDirectoryRoleEligibilityScheduleInstance -All |
     ForEach-Object { Add-AssignmentToReport -AssignmentType 'Eligible' -Assignment $_ }
 
-# 2. Active assignments
-Write-Host 'Fetching active role assignments...' -ForegroundColor Cyan
+# 2. Active and activated assignments
+# Assignment schedule instances carry their own AssignmentType property:
+#   'Assigned'  - the role was assigned directly as active (permanent or time-bound)
+#   'Activated' - the principal activated an eligible assignment through PIM
+Write-Host 'Fetching active and activated role assignments...' -ForegroundColor Cyan
 Get-MgRoleManagementDirectoryRoleAssignmentScheduleInstance -All |
-    ForEach-Object { Add-AssignmentToReport -AssignmentType 'Active' -Assignment $_ }
+    ForEach-Object {
+        $type = if ($_.AssignmentType -eq 'Activated') { 'Activated' } else { 'Active' }
+        Add-AssignmentToReport -AssignmentType $type -Assignment $_
+    }
 
 # --- Console output ---
 $permanent = $report | Where-Object { $_.PermanentFlag -ne '' }
 $eligible  = $report | Where-Object { $_.AssignmentType -eq 'Eligible' }
 $active    = $report | Where-Object { $_.AssignmentType -eq 'Active' -and $_.PermanentFlag -eq '' }
+$activated = $report | Where-Object { $_.AssignmentType -eq 'Activated' }
 
 # Build a filter summary line for the header
 $filterSummary = if ($ExcludeServicePrincipals) {
@@ -191,6 +203,7 @@ Write-Host " Total assignments      : $($report.Count)"
 Write-Host " Eligible               : $($eligible.Count)"
 Write-Host " Active (time-bound)    : $($active.Count)"
 Write-Host " Permanent active       : $($permanent.Count)" -ForegroundColor $(if ($permanent.Count -gt 0) { 'Yellow' } else { 'Green' })
+Write-Host " Currently activated    : $($activated.Count)"
 if ($skipped -gt 0) {
     Write-Host " Excluded (filtered)    : $skipped" -ForegroundColor DarkGray
 }
@@ -209,6 +222,14 @@ $eligible | Sort-Object RoleName, Principal |
 Write-Host '--- Active (Time-Bound) Assignments ---' -ForegroundColor Cyan
 $active | Sort-Object RoleName, Principal |
     Format-Table -AutoSize -Property RoleName, Principal, PrincipalType, Scope, StartDateTime, EndDateTime, MemberType
+
+Write-Host '--- Currently Activated (PIM Elevations) ---' -ForegroundColor Cyan
+if ($activated.Count -gt 0) {
+    $activated | Sort-Object RoleName, Principal |
+        Format-Table -AutoSize -Property RoleName, Principal, PrincipalType, Scope, StartDateTime, EndDateTime, MemberType
+} else {
+    Write-Host " No roles are currently activated.`n" -ForegroundColor DarkGray
+}
 
 # --- CSV Export ---
 $timestamp  = Get-Date -Format 'yyyyMMdd_HHmmss'
