@@ -1,0 +1,26 @@
+AuditLogs
+| where ActivityDisplayName has_any ("Add member to role completed (PIM activation)", "Add member to role request approved (PIM activation)")
+| where Category == "RoleManagement"
+| extend UserUPN = tostring(InitiatedBy.user.userPrincipalName)
+| extend User = tostring(InitiatedBy.user.displayName)
+| mv-apply AdditionalDetails on (
+    summarize PIMDetails = make_bag(pack(tostring(AdditionalDetails.key), tostring(AdditionalDetails.value)))
+)
+| evaluate bag_unpack(PIMDetails)
+| summarise
+    Time = min(TimeGenerated)
+    Activator = maxif(User, ActivityDisplayName contains "completed"),
+    ActivatorUPN = maxif(UserUPN, ActivityDisplayName contain "completed"),
+    Approver = maxif(User, ActivityDisplayName contains "approved"),
+    ApproverUPN = maxif(UserUPN, ActivityDisplayName contains "approved"),
+    RoleName = max(tostring(TargetResources[0].displayName)),
+    Justification = maxif(tostring(Justification), ActivityDisplayName contains "completed"),
+    TicketNumber = max(tostring(TicketNumber))
+    by CorrelationId
+| where isnotempty(ActivatorUPN)
+| extend ApprovalStatus = case(
+    isnotempty(Approver), "Approved",
+    "No Approval Required"
+)
+| project Time, Activator, ActivatorUPN, RoleName, Justification = iif(isempty(Justification), "None"m Justification), TicketNumber = iif(isempty(TicketNumber), "None", TicketNumber), Approver = iif(isempty(Approver), "None", Approver), ApproverUPN = iif(isempty(ApproverUPN), "None", ApproverUPN), ApprovalStatus, CorrelationId
+| order by Time desc
