@@ -7,7 +7,7 @@ AuditLogs
     summarize PIMDetails = make_bag(pack(tostring(AdditionalDetails.key), tostring(AdditionalDetails.value)))
 )
 | evaluate bag_unpack(PIMDetails)
-| summarise
+| summarize
     Time = min(TimeGenerated)
     Activator = maxif(User, ActivityDisplayName contains "completed"),
     ActivatorUPN = maxif(UserUPN, ActivityDisplayName contain "completed"),
