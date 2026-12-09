@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Exports AD users with display name, UPN, enabled state, created date and
+    Exports AD users with display name, UPN, employee ID, enabled state, created date and
     disabled date, plus any accounts linked to them through a shared GUID held
     in an extension attribute.
 
@@ -55,6 +55,7 @@ Write-Verbose "Querying $Server"
 $props = @(
     'DisplayName'
     'UserPrincipalName'
+    'EmployeeID'
     'whenCreated'
     'msDS-ReplAttributeMetaData'
     $LinkAttribute
@@ -148,7 +149,8 @@ $results = foreach ($u in $users) {
         DisplayName             = $u.DisplayName
         SamAccountName          = $u.SamAccountName
         UserPrincipalName       = $u.UserPrincipalName
-        Enabled                 = $u.Enabled
+        EmployeeID              = $u.EmployeeID
+        Enabled                = $u.Enabled
         CreatedUtc              = if ($u.whenCreated) { $u.whenCreated.ToUniversalTime().ToString($fmt) } else { $null }
         DisabledUtc             = if ($disabledUtc) { $disabledUtc.ToString($fmt) } else { $null }
         LinkGuid                = $key
