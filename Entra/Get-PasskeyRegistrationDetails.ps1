@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Reports passkey / Windows Hello for Business registration for interactive (employee) accounts in Entra ID,
+    Reports passkey / Windows Hello for Business / macOS Platform SSO registration for interactive (employee) accounts in Entra ID,
     with optional separate reporting for admin accounts.
 
 .DESCRIPTION
@@ -11,6 +11,7 @@
     3. Pulls the Authentication Methods registration report (userRegistrationDetails) once and joins it to both populations.
     4. Splits users into:
          - Windows Hello for Business           (windowsHelloForBusiness)
+         - macOS Platform SSO (Secure Enclave)  (macOSSecureEnclaveKey)
          - Microsoft Authenticator passkey      (passKeyDeviceBoundAuthenticator)
          - Windows Hello passkey (non-WHfB)     (passKeyDeviceBoundWindowsHello)
          - Other device-bound passkey           (passKeyDeviceBound  - typically FIDO2 security keys)
@@ -67,6 +68,7 @@ function ConvertTo-PasskeyRow {
     $m = @($r.methodsRegistered)
 
     $whfb    = $m -contains 'windowsHelloForBusiness'
+    $macPsso = $m -contains 'macOSSecureEnclaveKey'
     $authPk  = $m -contains 'passKeyDeviceBoundAuthenticator'
     $winPk   = $m -contains 'passKeyDeviceBoundWindowsHello'
     $otherPk = ($m -contains 'passKeyDeviceBound') -or ($m -contains 'fido2SecurityKey')
@@ -81,12 +83,13 @@ function ConvertTo-PasskeyRow {
         Department              = $User.department
         HoldsAdminRole          = [bool]$r.isAdmin
         WindowsHelloForBusiness = $whfb
+        MacPlatformSso          = $macPsso
         AuthenticatorPasskey    = $authPk
         WindowsHelloPasskey     = $winPk
         OtherDeviceBoundPasskey = $otherPk
         SyncedPasskey           = $syncPk
         AnyFido2Passkey         = $authPk -or $winPk -or $otherPk -or $syncPk
-        AnyPhishResistant       = $whfb -or $authPk -or $winPk -or $otherPk -or $syncPk
+        AnyPhishResistant       = $whfb -or $macPsso -or $authPk -or $winPk -or $otherPk -or $syncPk
         InReport                = $null -ne $r
         MethodsRegistered       = ($m -join ';')
         UserId                  = $User.id
@@ -121,7 +124,7 @@ function Export-PasskeyReports {
     $Rows | Export-Csv (Join-Path $OutputFolder "$Prefix-Registration-$stamp.csv") -NoTypeInformation -Encoding UTF8
 
     $summary = @(
-        'WindowsHelloForBusiness', 'AuthenticatorPasskey', 'WindowsHelloPasskey',
+        'WindowsHelloForBusiness', 'MacPlatformSso', 'AuthenticatorPasskey', 'WindowsHelloPasskey',
         'OtherDeviceBoundPasskey', 'SyncedPasskey', 'AnyFido2Passkey', 'AnyPhishResistant'
     ) | ForEach-Object {
         $n = @($Rows | Where-Object $_).Count
